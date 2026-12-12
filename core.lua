@@ -870,8 +870,10 @@ function ChatUtils:Init()
         end
     end
 
+    if ChatUtils.HookChatHistory then ChatUtils:HookChatHistory() end
     UpdateHooks()
     ChatUtils.UpdateChatHooks = UpdateHooks
+    if ChatUtils.RestoreChatHistory then ChatUtils:RestoreChatHistory(hooks) end
     local function LOCALIconsFilter(sel, typ, msg, author, ...)
         local guid = select(10, ...)
         if author and guid and CanTouchAll(author, guid) then PLYCache[author] = guid end

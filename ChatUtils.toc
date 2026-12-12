@@ -54,4 +54,5 @@ locale\zhCN.lua
 locale\zhTW.lua
 
 settings.lua
+history.lua
 core.lua

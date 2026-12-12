@@ -32,6 +32,8 @@ local function ApplyDefaults()
     ChatUtils:SV(CHUT, "RAIDINVITEWORD", ChatUtils:GV(CHUT, "RAIDINVITEWORD", ""))
     ChatUtils:SV(CHUT, "CHATFADE", ChatUtils:GV(CHUT, "CHATFADE", false))
     ChatUtils:SV(CHUT, "CHATFADETIME", ChatUtils:GV(CHUT, "CHATFADETIME", 60))
+    ChatUtils:SV(CHUT, "CHATHISTORY", ChatUtils:GV(CHUT, "CHATHISTORY", true))
+    ChatUtils:SV(CHUT, "CHATHISTORYHOURS", ChatUtils:GV(CHUT, "CHATHISTORYHOURS", 24))
 end
 
 local function GetCollapsed(key)
@@ -347,6 +349,33 @@ function ChatUtils:InitSettings()
         ["max"] = 600,
         ["step"] = 5,
         ["func"] = function(value) ChatUtils:SV(CHUT, "CHATFADETIME", value) ChatUtils:UpdateChatFading() end
+    })
+
+    cu_settings:AddCheckbox({
+        ["label"] = "LID_CHATHISTORY",
+        ["search"] = "CHATHISTORY",
+        ["added"] = "2026-12-12",
+        ["tooltip"] = "LID_CHATHISTORY_DESC",
+        ["whatsNew"] = "LID_CHATHISTORY_DESC",
+        ["value"] = ChatUtils:GV(CHUT, "CHATHISTORY", true),
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "CHATHISTORY", value)
+            if ChatUtils.UpdateChatHistory then ChatUtils:UpdateChatHistory() end
+        end
+    })
+
+    cu_settings:AddSlider({
+        ["label"] = "LID_CHATHISTORYHOURS",
+        ["search"] = "CHATHISTORYHOURS",
+        ["added"] = "2026-12-12",
+        ["value"] = ChatUtils:GV(CHUT, "CHATHISTORYHOURS", 24),
+        ["min"] = 1,
+        ["max"] = 72,
+        ["step"] = 1,
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "CHATHISTORYHOURS", value)
+            if ChatUtils.PruneChatHistory then ChatUtils:PruneChatHistory() end
+        end
     })
 
     cu_settings:AddCheckbox({
