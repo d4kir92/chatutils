@@ -123,7 +123,7 @@ local function RefreshAllowedChatIDs()
 end
 
 local function IsPlayerChatID(id)
-    if type(id) ~= "number" or not CanTouchValue(id) then return false end
+    if not CanTouchValue(id) or type(id) ~= "number" then return false end
     if allowedChatIDs[id] then return true end
     RefreshAllowedChatIDs()
     return allowedChatIDs[id] == true
@@ -207,7 +207,7 @@ local function OnHistoryAddMessage(frame, msg, r, g, b, id)
     if not (CHUT and CHUT["CHATHISTORY"]) then return end
     local frameName = IsTrackedFrame(frame)
     if not frameName then return end
-    if type(msg) ~= "string" or msg == "" or not CanTouchValue(msg) then return end
+    if not CanTouchValue(msg) or type(msg) ~= "string" or msg == "" then return end
     local pending = pendingFrameEvent[frame]
     local nowTick = GetTime()
     if pending == nil or pending ~= nowTick then
