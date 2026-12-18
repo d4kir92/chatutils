@@ -188,12 +188,14 @@ local function EnsureMaxLines(frame, origAdd)
         local add = origAdd or frame.AddMessage
         local wasRestoring = isRestoring
         isRestoring = true
+        ChatUtils.isRestoringHistory = true
         pcall(function()
             for _, entry in ipairs(existing) do
                 add(frame, entry.m, entry.r, entry.g, entry.b, entry.id)
             end
         end)
         isRestoring = wasRestoring
+        ChatUtils.isRestoringHistory = wasRestoring
     end
 end
 
@@ -208,8 +210,16 @@ local function OnHistoryAddMessage(frame, msg, r, g, b, id)
     local frameName = IsTrackedFrame(frame)
     if not frameName then return end
     if not CanTouchValue(msg) or type(msg) ~= "string" or msg == "" then return end
-    local pending = pendingFrameEvent[frame]
     local nowTick = GetTime()
+    if ChatUtils.lastRewrittenFrame == frame and ChatUtils.lastRewrittenOrig == msg and ChatUtils.lastRewrittenTick == nowTick then
+        msg = ChatUtils.lastRewrittenMsg
+        ChatUtils.lastRewrittenFrame = nil
+        ChatUtils.lastRewrittenOrig = nil
+        ChatUtils.lastRewrittenMsg = nil
+        ChatUtils.lastRewrittenTick = nil
+    end
+
+    local pending = pendingFrameEvent[frame]
     if pending == nil or pending ~= nowTick then
         pendingFrameEvent[frame] = nil
         return
@@ -289,6 +299,7 @@ end
 local function RestoreFrameEntries(frame, list, origAdd)
     if type(list) ~= "table" or #list == 0 then return end
     isRestoring = true
+    ChatUtils.isRestoringHistory = true
     pcall(function()
         if frame.BackFillMessage then
             for idx = #list, 1, -1 do
@@ -304,6 +315,7 @@ local function RestoreFrameEntries(frame, list, origAdd)
         end
     end)
     isRestoring = false
+    ChatUtils.isRestoringHistory = false
     if frame.ResetAllFadeTimes then frame:ResetAllFadeTimes() end
 end
 

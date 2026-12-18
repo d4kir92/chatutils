@@ -1,13 +1,20 @@
 local _, ChatUtils = ...
-local GuildInvite = getglobal("GuildInvite")
 local InviteUnit = getglobal("InviteUnit")
 local GetNumPartyMembers = getglobal("GetNumPartyMembers")
 local GetNumRaidMembers = getglobal("GetNumRaidMembers")
 local gold = "|TInterface\\MoneyFrame\\UI-GoldIcon:%d:%d:0:0|t"
 local silver = "|TInterface\\MoneyFrame\\UI-SilverIcon:%d:%d:0:0|t"
 local copper = "|TInterface\\MoneyFrame\\UI-CopperIcon:%d:%d:0:0|t"
+local isSecretValue = type(_G["issecretvalue"]) == "function" and _G["issecretvalue"] or nil
+local canAccessValue = type(_G["canaccessvalue"]) == "function" and _G["canaccessvalue"] or nil
 local function CanTouchValue(v)
     return ChatUtils:CanAccessValue(v)
+end
+
+local function CanAccessFast(v)
+    if v == nil or isSecretValue == nil then return true end
+    if not isSecretValue(v) then return true end
+    return canAccessValue ~= nil and canAccessValue(v) == true
 end
 
 local function CanTouchAll(...)
@@ -145,7 +152,7 @@ function ChatUtils:ReplaceRealmName(name)
 end
 
 function ChatUtils:ConvertMessage(typ, msg, name, ...)
-    if not CanTouchValue(msg) then return false, msg, name, ... end
+    if not CanTouchValue(msg) or type(msg) ~= "string" then return false, msg, name, ... end
     if CHUT["SHOWGROUPINVITELINKS"] then
         msg = ChatUtils:CheckWords(msg, name, "invite", "inv")
         msg = ChatUtils:CheckWords(msg, name, "einladen")
@@ -218,8 +225,9 @@ end
 
 function ChatUtils:SetHyperlink(link, text, button)
     if link == nil then return false end
-    if not CanTouchValue(link) then return false end
-    local poi = string.find(link, ":", 0, true)
+    if not CanTouchValue(link) or type(link) ~= "string" then return false end
+    local poi = string.find(link, ":", 1, true)
+    if not poi then return false end
     local typ = string.sub(link, 1, poi - 1)
     if typ == "url" then
         local url = string.sub(link, 5)
@@ -241,14 +249,6 @@ function ChatUtils:SetHyperlink(link, text, button)
         return true
     end
     return false
-end
-
-function ChatUtils:InviteToGuild(name)
-    if C_GuildInfo and C_GuildInfo.Invite then
-        C_GuildInfo.Invite(name)
-    elseif GuildInvite then
-        GuildInvite(name)
-    end
 end
 
 function ChatUtils:InviteToGroup(name)
@@ -309,7 +309,7 @@ end
 
 function ChatUtils:FixName(name, realm)
     if not CanTouchAll(name, realm) then return name, realm end
-    if name and realm == nil or realm == "" then
+    if name and (realm == nil or realm == "") then
         local s1 = string.find(name, "-", 0, true)
         if name and s1 then
             realm = string.sub(name, s1 + 1)
@@ -319,6 +319,7 @@ function ChatUtils:FixName(name, realm)
         end
     end
 
+    if not CanTouchValue(realm) or type(realm) ~= "string" then return name, realm end
     realm = string.gsub(realm, "-", "")
     realm = string.gsub(realm, " ", "")
     return name, realm
@@ -339,7 +340,7 @@ function ChatUtils:GetLevel(name, realm)
 end
 
 function ChatUtils:SetLevel(name, realm, level, from)
-    if not CanTouchAll(name, realm) then return end
+    if not CanTouchAll(name, realm, level) then return end
     name, realm = ChatUtils:FixName(name, realm)
     if not CanTouchAll(name, realm) then return end
     if name and realm then levelTab[name .. "-" .. realm] = level end
@@ -379,7 +380,8 @@ function ChatUtils:FriendScan()
 end
 
 function ChatUtils:StoreUnitLevel(unit, from)
-    if not UnitExists(unit) then return true end
+    local exists = UnitExists(unit)
+    if not CanTouchValue(exists) or not exists then return true end
     local level = UnitLevel(unit)
     if not CanTouchValue(level) or not level or level <= 0 then return false end
     local guid = UnitGUID(unit)
@@ -767,10 +769,14 @@ function ChatUtils:Init()
         end))
     end
 
-    local function AddMessage(sel, message, author, ...)
-        if not message then return hooks[sel](sel, message, author, ...) end
-        if type(message) ~= "string" then return hooks[sel](sel, message, author, ...) end
-        if not CanTouchValue(message) then return hooks[sel](sel, message, author, ...) end
+    local function IsChatRestricted()
+        local _, it = GetInstanceInfo()
+        if it == "arena" or it == "pvp" then return true end
+        if C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() then return true end
+        return false
+    end
+
+    local function FormatAddMessage(message, author)
         local msg = "" .. (message or "")
         local clean = SafeGsub(msg, "|", "")
         clean = SafeGsub(clean, "h%[", ":")
@@ -849,30 +855,107 @@ function ChatUtils:Init()
 
         msg = StrengthenClassColors(msg)
         msg = ShortenLinkRealms(msg)
-        return hooks[sel](sel, msg, author, ...)
+        return msg, author
     end
 
-    local function UpdateHooks()
-        local _, it = GetInstanceInfo()
-        local off = it == "arena" or it == "pvp" or not ChatUtils:NeedsChatRewrite()
-        for i = 1, NUM_CHAT_WINDOWS do
-            if i ~= 2 then
-                local frame = _G["ChatFrame" .. i]
-                if frame then
-                    if not hooks[frame] then hooks[frame] = frame.AddMessage end
-                    if off then
-                        if frame.AddMessage == AddMessage then frame.AddMessage = hooks[frame] end
-                    elseif frame.AddMessage ~= AddMessage then
-                        frame.AddMessage = AddMessage
-                    end
-                end
+    local function ClearLastRewritten()
+        ChatUtils.lastRewrittenFrame = nil
+        ChatUtils.lastRewrittenOrig = nil
+        ChatUtils.lastRewrittenMsg = nil
+        ChatUtils.lastRewrittenTick = nil
+    end
+
+    local function OnRewriteAddMessage(sel, message, r, g, b, id, accessID, typeID, event, eventArgs)
+        ClearLastRewritten()
+        if ChatUtils.isRestoringHistory then return end
+        if not ChatUtils:NeedsChatRewrite() or IsChatRestricted() then return end
+        if not CanTouchValue(message) or type(message) ~= "string" then return end
+        local msg = FormatAddMessage(message, r)
+        if msg == message then return end
+        local targetEventArgs = CanAccessFast(eventArgs) and type(eventArgs) == "table" and eventArgs or nil
+        local hasR = CanAccessFast(r)
+        local hasG = CanAccessFast(g)
+        local hasB = CanAccessFast(b)
+        local hasID = CanAccessFast(id)
+        local matched = false
+        local function MatchMessage(m, er, eg, eb, eid, _, _, _, eArgs)
+            if matched then return false end
+            if targetEventArgs ~= nil then
+                if eArgs == nil or not CanAccessFast(eArgs) or eArgs ~= targetEventArgs then return false end
+                if not CanAccessFast(m) or m ~= message then return false end
+                matched = true
+                return true
             end
+
+            if not CanAccessFast(m) or m ~= message then return false end
+            if hasR and (not CanAccessFast(er) or er ~= r) then return false end
+            if hasG and (not CanAccessFast(eg) or eg ~= g) then return false end
+            if hasB and (not CanAccessFast(eb) or eb ~= b) then return false end
+            if hasID and (not CanAccessFast(eid) or eid ~= id) then return false end
+            matched = true
+            return true
+        end
+
+        local function ReplaceMessage(_, ...)
+            return msg, ...
+        end
+
+        sel:TransformMessages(MatchMessage, ReplaceMessage)
+        if matched then
+            ChatUtils.lastRewrittenFrame = sel
+            ChatUtils.lastRewrittenOrig = message
+            ChatUtils.lastRewrittenMsg = msg
+            ChatUtils.lastRewrittenTick = GetTime()
         end
     end
 
-    if ChatUtils.HookChatHistory then ChatUtils:HookChatHistory() end
+    local function AddMessage(sel, message, author, ...)
+        ClearLastRewritten()
+        if ChatUtils.isRestoringHistory or IsChatRestricted() then return hooks[sel](sel, message, author, ...) end
+        if not message then return hooks[sel](sel, message, author, ...) end
+        if type(message) ~= "string" then return hooks[sel](sel, message, author, ...) end
+        if not CanTouchValue(message) then return hooks[sel](sel, message, author, ...) end
+        local msg, newAuthor = FormatAddMessage(message, author)
+        if msg ~= message then
+            ChatUtils.lastRewrittenFrame = sel
+            ChatUtils.lastRewrittenOrig = message
+            ChatUtils.lastRewrittenMsg = msg
+            ChatUtils.lastRewrittenTick = GetTime()
+        end
+
+        return hooks[sel](sel, msg, newAuthor, ...)
+    end
+
+    local hookedRewrite = {}
+    local function HookChatFrame(frame, off)
+        if not frame then return end
+        if frame.TransformMessages then
+            if not hookedRewrite[frame] and frame.AddMessage then
+                hookedRewrite[frame] = true
+                hooksecurefunc(frame, "AddMessage", OnRewriteAddMessage)
+            end
+
+            return
+        end
+
+        if not hooks[frame] then hooks[frame] = frame.AddMessage end
+        if off then
+            if frame.AddMessage == AddMessage then frame.AddMessage = hooks[frame] end
+        elseif frame.AddMessage ~= AddMessage then
+            frame.AddMessage = AddMessage
+        end
+    end
+
+    local function UpdateHooks()
+        local off = IsChatRestricted() or not ChatUtils:NeedsChatRewrite()
+        for i = 1, NUM_CHAT_WINDOWS do
+            if i ~= 2 then HookChatFrame(_G["ChatFrame" .. i], off) end
+        end
+    end
+
     UpdateHooks()
     ChatUtils.UpdateChatHooks = UpdateHooks
+    if ChatUtils.HookChatHistory then ChatUtils:HookChatHistory() end
     if ChatUtils.RestoreChatHistory then ChatUtils:RestoreChatHistory(hooks) end
     local function LOCALIconsFilter(sel, typ, msg, author, ...)
         local guid = select(10, ...)
