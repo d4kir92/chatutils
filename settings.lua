@@ -98,6 +98,7 @@ function ChatUtils:InitSettings()
 
     cu_settings:SuspendLayout()
     cu_settings:AddSearch()
+    cu_settings:AddDiscordFooter("https://discord.gg/tbF4eq4sVf")
     cu_settings:AddCategory({
         ["label"] = "LID_GENERAL",
         ["key"] = "GENERAL"
