@@ -1,7 +1,7 @@
 local _, ChatUtils = ...
 local ICON = ChatUtils:GetAddonIcon()
-local DEFAULT_WIDTH = 620
-local DEFAULT_HEIGHT = 520
+local DEFAULT_WIDTH = 680
+local DEFAULT_HEIGHT = 540
 local cu_settings = nil
 local function ShowMinimapButtonDefault()
     return ChatUtils:GetWoWBuild() ~= "RETAIL"
@@ -79,14 +79,18 @@ end
 
 function ChatUtils:InitSettings()
     ApplyDefaults()
+    local savedWidth = ChatUtils:GV(CHUT, "WINDOWWIDTH", DEFAULT_WIDTH)
+    if savedWidth < 580 then savedWidth = DEFAULT_WIDTH end
     cu_settings = ChatUtils:CreateUIWindow({
         ["name"] = "ChatUtilsSettings",
         ["pTab"] = {"CENTER"},
-        ["width"] = math.max(ChatUtils:GV(CHUT, "WINDOWWIDTH", DEFAULT_WIDTH), DEFAULT_WIDTH),
+        ["width"] = savedWidth,
         ["height"] = ChatUtils:GV(CHUT, "WINDOWHEIGHT", DEFAULT_HEIGHT),
-        ["navigation"] = true,
-        ["minWidth"] = 520,
-        ["minHeight"] = 240,
+        ["navigation"] = "pages",
+        ["navWidth"] = 192,
+        ["design"] = ChatUtils:GetDesign(),
+        ["minWidth"] = 580,
+        ["minHeight"] = 300,
         ["onResize"] = function(width, height)
             ChatUtils:SV(CHUT, "WINDOWWIDTH", width)
             ChatUtils:SV(CHUT, "WINDOWHEIGHT", height)
@@ -99,37 +103,206 @@ function ChatUtils:InitSettings()
     cu_settings:SuspendLayout()
     cu_settings:AddSearch()
     cu_settings:AddDiscordFooter("https://discord.gg/tbF4eq4sVf")
+
     cu_settings:AddCategory({
-        ["label"] = "LID_GENERAL",
-        ["key"] = "GENERAL"
+        ["label"] = "LID_CHATWINDOW",
+        ["key"] = "CHATWINDOW",
+        ["level"] = 1,
+        ["navIcon"] = "Interface\\Icons\\INV_Letter_15",
+        ["navSection"] = "LID_NAV_CHAT"
     })
 
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_SHOWMINIMAPBUTTON",
-        ["search"] = "SHOWMINIMAPBUTTON",
-        ["value"] = ChatUtils:GV(CHUT, "SHOWMINIMAPBUTTON", ShowMinimapButtonDefault()),
+    local chatFadeCb = cu_settings:AddCheckbox({
+        ["label"] = "LID_CHATFADE",
+        ["search"] = "CHATFADE",
+        ["added"] = "2026-11-20",
+        ["whatsNew"] = "LID_CHATFADE_DESC",
+        ["value"] = ChatUtils:GV(CHUT, "CHATFADE", false),
         ["func"] = function(value)
-            ChatUtils:SV(CHUT, "SHOWMINIMAPBUTTON", value)
-            if value then
-                ChatUtils:ShowMMBtn("ChatUtils")
-            else
-                ChatUtils:HideMMBtn("ChatUtils")
-            end
+            ChatUtils:SV(CHUT, "CHATFADE", value)
+            ChatUtils:UpdateChatFading()
+            cu_settings:UpdateDependencies()
         end
     })
 
-    if ChatUtils.WhatsNew then ChatUtils.WhatsNew:AddSettingsCheckbox(cu_settings, "2026-11-20") end
+    local chatFadeTime = cu_settings:AddSlider({
+        ["label"] = "LID_CHATFADETIME",
+        ["search"] = "CHATFADETIME",
+        ["added"] = "2026-11-20",
+        ["value"] = ChatUtils:GV(CHUT, "CHATFADETIME", 60),
+        ["min"] = 5,
+        ["max"] = 600,
+        ["step"] = 5,
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "CHATFADETIME", value)
+            ChatUtils:UpdateChatFading()
+        end
+    })
+    cu_settings:AddDependency(chatFadeTime, function() return ChatUtils:GV(CHUT, "CHATFADE", false) end)
+    cu_settings:AddRequirement(chatFadeTime, chatFadeCb)
+
+    local chatHistoryCb = cu_settings:AddCheckbox({
+        ["label"] = "LID_CHATHISTORY",
+        ["search"] = "CHATHISTORY",
+        ["added"] = "2026-12-12",
+        ["tooltip"] = "LID_CHATHISTORY_DESC",
+        ["whatsNew"] = "LID_CHATHISTORY_DESC",
+        ["value"] = ChatUtils:GV(CHUT, "CHATHISTORY", true),
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "CHATHISTORY", value)
+            if ChatUtils.UpdateChatHistory then ChatUtils:UpdateChatHistory() end
+            cu_settings:UpdateDependencies()
+        end
+    })
+
+    local chatHistoryHours = cu_settings:AddSlider({
+        ["label"] = "LID_CHATHISTORYHOURS",
+        ["search"] = "CHATHISTORYHOURS",
+        ["added"] = "2026-12-12",
+        ["value"] = ChatUtils:GV(CHUT, "CHATHISTORYHOURS", 24),
+        ["min"] = 1,
+        ["max"] = 72,
+        ["step"] = 1,
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "CHATHISTORYHOURS", value)
+            if ChatUtils.PruneChatHistory then ChatUtils:PruneChatHistory() end
+        end
+    })
+    cu_settings:AddDependency(chatHistoryHours, function() return ChatUtils:GV(CHUT, "CHATHISTORY", true) end)
+    cu_settings:AddRequirement(chatHistoryHours, chatHistoryCb)
+
+    cu_settings:AddCheckbox({
+        ["label"] = "LID_USESMALLCHANNELNAMES",
+        ["search"] = "USESMALLCHANNELNAMES",
+        ["value"] = ChatUtils:GV(CHUT, "USESMALLCHANNELNAMES", true),
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "USESMALLCHANNELNAMES", value)
+            ChatUtils:RefreshChatHooks()
+        end
+    })
 
     cu_settings:AddCategory({
-        ["label"] = "LID_FILTER",
-        ["key"] = "FILTER"
+        ["label"] = "LID_CHARACTER",
+        ["key"] = "CHARACTER",
+        ["level"] = 1,
+        ["navIcon"] = "Interface\\Icons\\Achievement_Character_Human_Male",
+        ["navSection"] = "LID_NAV_CHAT"
+    })
+
+    if UnitGroupRolesAssigned then
+        cu_settings:AddCheckbox({
+            ["label"] = "LID_SHOWROLEICON",
+            ["search"] = "SHOWROLEICON",
+            ["value"] = ChatUtils:GV(CHUT, "SHOWROLEICON", true),
+            ["func"] = function(value)
+                ChatUtils:SV(CHUT, "SHOWROLEICON", value)
+                ChatUtils:RefreshChatHooks()
+            end
+        })
+    end
+
+    cu_settings:AddCheckbox({
+        ["label"] = "LID_SHOWCLASSICON",
+        ["search"] = "SHOWCLASSICON",
+        ["value"] = ChatUtils:GV(CHUT, "SHOWCLASSICON", false),
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "SHOWCLASSICON", value)
+            ChatUtils:RefreshChatHooks()
+        end
     })
 
     cu_settings:AddCheckbox({
+        ["label"] = "LID_STRONGCLASSCOLORS",
+        ["search"] = "STRONGCLASSCOLORS",
+        ["value"] = ChatUtils:GV(CHUT, "STRONGCLASSCOLORS", false),
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "STRONGCLASSCOLORS", value)
+            ChatUtils:RefreshChatHooks()
+        end
+    })
+
+    cu_settings:AddCheckbox({
+        ["label"] = "LID_SHOWRACEICON",
+        ["search"] = "SHOWRACEICON",
+        ["value"] = ChatUtils:GV(CHUT, "SHOWRACEICON", false),
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "SHOWRACEICON", value)
+            ChatUtils:RefreshChatHooks()
+        end
+    })
+
+    cu_settings:AddCheckbox({
+        ["label"] = "LID_SHOWPLAYERLEVEL",
+        ["search"] = "SHOWPLAYERLEVEL",
+        ["value"] = ChatUtils:GV(CHUT, "SHOWPLAYERLEVEL", true),
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "SHOWPLAYERLEVEL", value)
+            ChatUtils:RefreshChatHooks()
+        end
+    })
+
+    cu_settings:AddCheckbox({
+        ["label"] = "LID_SHOWREALMNAME",
+        ["search"] = "SHOWREALMNAME",
+        ["value"] = ChatUtils:GV(CHUT, "SHOWREALMNAME", true),
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "SHOWREALMNAME", value)
+            ChatUtils:RefreshChatHooks()
+        end
+    })
+
+    cu_settings:AddCategory({
+        ["label"] = "LID_ITEMMONEY",
+        ["key"] = "ITEMMONEY",
+        ["level"] = 1,
+        ["navIcon"] = "Interface\\Icons\\INV_Misc_Coin_01",
+        ["navSection"] = "LID_NAV_DISPLAY"
+    })
+
+    cu_settings:AddCheckbox({
+        ["label"] = "LID_SHOWITEMICON",
+        ["search"] = "SHOWITEMICON",
+        ["value"] = ChatUtils:GV(CHUT, "SHOWITEMICON", true),
+        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWITEMICON", value) end
+    })
+
+    cu_settings:AddCheckbox({
+        ["label"] = "LID_SHOWGOLDICON",
+        ["search"] = "SHOWGOLDICON",
+        ["value"] = ChatUtils:GV(CHUT, "SHOWGOLDICON", true),
+        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWGOLDICON", value) end
+    })
+
+    cu_settings:AddCheckbox({
+        ["label"] = "LID_SHOWSILVERICON",
+        ["search"] = "SHOWSILVERICON",
+        ["value"] = ChatUtils:GV(CHUT, "SHOWSILVERICON", false),
+        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWSILVERICON", value) end
+    })
+
+    cu_settings:AddCheckbox({
+        ["label"] = "LID_SHOWCOPPERICON",
+        ["search"] = "SHOWCOPPERICON",
+        ["value"] = ChatUtils:GV(CHUT, "SHOWCOPPERICON", false),
+        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWCOPPERICON", value) end
+    })
+
+    cu_settings:AddCategory({
+        ["label"] = "LID_FILTER",
+        ["key"] = "FILTER",
+        ["level"] = 1,
+        ["navIcon"] = "Interface\\Icons\\Ability_EyeOfTheOwl",
+        ["navSection"] = "LID_NAV_FILTERS"
+    })
+
+    local blockwordsEnabledCb = cu_settings:AddCheckbox({
         ["label"] = "LID_BLOCKWORDSENABLED",
         ["search"] = "BLOCKWORDSENABLED",
         ["value"] = ChatUtils:GV(CHUT, "BLOCKWORDSENABLED", true),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "BLOCKWORDSENABLED", value) end
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "BLOCKWORDSENABLED", value)
+            cu_settings:UpdateDependencies()
+        end
     })
 
     local blockwords = CreateFrame("Frame", nil, cu_settings.content)
@@ -169,6 +342,7 @@ function ChatUtils:InitSettings()
     blockwords.add:SetSize(120, 22)
     blockwords.add:SetPoint("TOPRIGHT", 0, -20)
     blockwords.add:SetText(ChatUtils:Trans("LID_BLOCKWORDS_ADD"))
+    if cu_settings.SkinButton then cu_settings:SkinButton(blockwords.add) end
     blockwords.hint = blockwords:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     blockwords.hint:SetPoint("TOPLEFT", 0, -25)
     blockwords.hint:SetPoint("RIGHT", blockwords.add, "LEFT", -8, 0)
@@ -183,9 +357,45 @@ function ChatUtils:InitSettings()
         ChatUtils:SV(CHUT, "BLOCKWORDS", words)
     end
 
+    function blockwords:ApplyTheme(p)
+        p = p or ChatUtils.UI:GetPalette(cu_settings)
+        if p == nil then return end
+        if self.Label then self.Label:SetTextColor(unpack(p.labelText or p.text)) end
+        if self.hint then self.hint:SetTextColor(unpack(p.muted or p.text)) end
+        for _, row in ipairs(self.rows) do
+            if row.number then row.number:SetTextColor(unpack(p.muted or p.text)) end
+        end
+    end
+
+    function blockwords:UpdateLabel()
+        self.Label:SetText(ChatUtils:Trans("LID_BLOCKWORDS") .. " (" .. #self.words .. "/100)")
+        self.add:SetText(ChatUtils:Trans("LID_BLOCKWORDS_ADD"))
+        self.hint:SetText(ChatUtils:Trans("LID_BLOCKWORDS_HINT"))
+        for _, row in ipairs(self.rows) do
+            if row.delete then row.delete:SetText(ChatUtils:Trans("LID_BLOCKWORDS_DELETE")) end
+        end
+        if self.uiElement then ChatUtils.UI:SetLabel(self.uiElement, ChatUtils:Trans("LID_BLOCKWORDS")) end
+    end
+
+    function blockwords:SetEnabled(enabled)
+        self.add:SetEnabled(enabled and #self.words < 100)
+        for _, row in ipairs(self.rows) do
+            if row.delete then row.delete:SetEnabled(enabled) end
+            if row.box then
+                if enabled then
+                    row.box:Enable()
+                else
+                    row.box:Disable()
+                end
+            end
+        end
+    end
+
     function blockwords:Refresh()
         self.Label:SetText(ChatUtils:Trans("LID_BLOCKWORDS") .. " (" .. #self.words .. "/100)")
-        self.add:SetEnabled(#self.words < 100)
+        local enabled = ChatUtils:GV(CHUT, "BLOCKWORDSENABLED", true)
+        self.add:SetEnabled(enabled and #self.words < 100)
+        local p = ChatUtils.UI:GetPalette(cu_settings)
         for index, word in ipairs(self.words) do
             local row = self.rows[index]
             if not row then
@@ -197,15 +407,18 @@ function ChatUtils:InitSettings()
                 row.number:SetPoint("LEFT", 0, 0)
                 row.number:SetWidth(28)
                 row.number:SetText(index .. ".")
+                if p and p.muted then row.number:SetTextColor(unpack(p.muted)) end
                 row.delete = CreateFrame("Button", nil, row, buttonTemplate)
                 row.delete:SetSize(90, 22)
                 row.delete:SetPoint("RIGHT", 0, 0)
                 row.delete:SetText(ChatUtils:Trans("LID_BLOCKWORDS_DELETE"))
+                if cu_settings.SkinButton then cu_settings:SkinButton(row.delete) end
                 row.box = CreateFrame("EditBox", nil, row, "InputBoxTemplate")
                 row.box:SetHeight(22)
                 row.box:SetPoint("LEFT", 34, 0)
                 row.box:SetPoint("RIGHT", row.delete, "LEFT", -12, 0)
                 row.box:SetAutoFocus(false)
+                if cu_settings.SkinEditBox then cu_settings:SkinEditBox(row.box) end
                 row.box:SetScript("OnTextChanged", function(box)
                     if self.refreshing then return end
                     self.words[index] = box:GetText()
@@ -231,6 +444,12 @@ function ChatUtils:InitSettings()
             self.refreshing = true
             row.box:SetText(word)
             self.refreshing = false
+            row.delete:SetEnabled(enabled)
+            if enabled then
+                row.box:Enable()
+            else
+                row.box:Disable()
+            end
             row:Show()
         end
 
@@ -257,15 +476,21 @@ function ChatUtils:InitSettings()
 
     blockwords:Refresh()
     ChatUtils.UI:Add(cu_settings, blockwords, blockwords:GetHeight(), ChatUtils:Trans("LID_BLOCKWORDS"), true, "BLOCKWORDS")
+    cu_settings:AddDependency(blockwords, function() return ChatUtils:GV(CHUT, "BLOCKWORDSENABLED", true) end, 1)
+    cu_settings:AddRequirement(blockwords, blockwordsEnabledCb)
+
     cu_settings:AddCategory({
         ["label"] = "LID_INVITE",
-        ["key"] = "INVITE"
+        ["key"] = "INVITE",
+        ["level"] = 1,
+        ["navIcon"] = "Interface\\Icons\\INV_Misc_GroupNeedMore",
+        ["navSection"] = "LID_NAV_SOCIAL"
     })
 
     cu_settings:AddCategory({
         ["label"] = "LID_INVITELINKS",
         ["key"] = "INVITELINKS",
-        ["sub"] = true
+        ["level"] = 2
     })
 
     local guildOwner = ChatUtils.GetGuildInviteOwner and ChatUtils:GetGuildInviteOwner()
@@ -292,7 +517,7 @@ function ChatUtils:InitSettings()
     cu_settings:AddCategory({
         ["label"] = "LID_KEYWORDINVITE",
         ["key"] = "KEYWORDINVITE",
-        ["sub"] = true
+        ["level"] = 2
     })
 
     if ownsGuildInvite then
@@ -300,175 +525,65 @@ function ChatUtils:InitSettings()
             ["label"] = "LID_AUTOGUILDINVITE",
             ["search"] = "AUTOGUILDINVITE",
             ["value"] = ChatUtils:GV(CHUT, "AUTOGUILDINVITE", false),
-            ["func"] = function(value) ChatUtils:SV(CHUT, "AUTOGUILDINVITE", value) end
+            ["func"] = function(value)
+                ChatUtils:SV(CHUT, "AUTOGUILDINVITE", value)
+                cu_settings:UpdateDependencies()
+            end
         })
 
         AddHelpIcon(guildInvite, "LID_AUTOGUILDINVITE", "LID_AUTOGUILDINVITE_HELP")
-        cu_settings:AddEditbox({
+        local guildWord = cu_settings:AddEditbox({
             ["label"] = "LID_GUILDINVITEWORD",
             ["search"] = "GUILDINVITEWORD",
             ["value"] = ChatUtils:GV(CHUT, "GUILDINVITEWORD", ""),
             ["func"] = function(value) ChatUtils:SV(CHUT, "GUILDINVITEWORD", value) end
         })
+        cu_settings:AddDependency(guildWord, function() return ChatUtils:GV(CHUT, "AUTOGUILDINVITE", false) end)
+        cu_settings:AddRequirement(guildWord, guildInvite)
     end
 
     local raidInvite = cu_settings:AddCheckbox({
         ["label"] = "LID_AUTORAIDINVITE",
         ["search"] = "AUTORAIDINVITE",
         ["value"] = ChatUtils:GV(CHUT, "AUTORAIDINVITE", false),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "AUTORAIDINVITE", value) end
+        ["func"] = function(value)
+            ChatUtils:SV(CHUT, "AUTORAIDINVITE", value)
+            cu_settings:UpdateDependencies()
+        end
     })
 
     AddHelpIcon(raidInvite, "LID_AUTORAIDINVITE", "LID_AUTORAIDINVITE_HELP")
 
-    cu_settings:AddEditbox({
+    local raidWord = cu_settings:AddEditbox({
         ["label"] = "LID_RAIDINVITEWORD",
         ["search"] = "RAIDINVITEWORD",
         ["value"] = ChatUtils:GV(CHUT, "RAIDINVITEWORD", ""),
         ["func"] = function(value) ChatUtils:SV(CHUT, "RAIDINVITEWORD", value) end
     })
-    cu_settings:AddCategory({
-        ["label"] = "LID_CHATWINDOW",
-        ["key"] = "CHATWINDOW"
-    })
-
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_CHATFADE",
-        ["search"] = "CHATFADE",
-        ["added"] = "2026-11-20",
-        ["whatsNew"] = "LID_CHATFADE_DESC",
-        ["value"] = ChatUtils:GV(CHUT, "CHATFADE", false),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "CHATFADE", value) ChatUtils:UpdateChatFading() end
-    })
-
-    cu_settings:AddSlider({
-        ["label"] = "LID_CHATFADETIME",
-        ["search"] = "CHATFADETIME",
-        ["added"] = "2026-11-20",
-        ["value"] = ChatUtils:GV(CHUT, "CHATFADETIME", 60),
-        ["min"] = 5,
-        ["max"] = 600,
-        ["step"] = 5,
-        ["func"] = function(value) ChatUtils:SV(CHUT, "CHATFADETIME", value) ChatUtils:UpdateChatFading() end
-    })
-
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_CHATHISTORY",
-        ["search"] = "CHATHISTORY",
-        ["added"] = "2026-12-12",
-        ["tooltip"] = "LID_CHATHISTORY_DESC",
-        ["whatsNew"] = "LID_CHATHISTORY_DESC",
-        ["value"] = ChatUtils:GV(CHUT, "CHATHISTORY", true),
-        ["func"] = function(value)
-            ChatUtils:SV(CHUT, "CHATHISTORY", value)
-            if ChatUtils.UpdateChatHistory then ChatUtils:UpdateChatHistory() end
-        end
-    })
-
-    cu_settings:AddSlider({
-        ["label"] = "LID_CHATHISTORYHOURS",
-        ["search"] = "CHATHISTORYHOURS",
-        ["added"] = "2026-12-12",
-        ["value"] = ChatUtils:GV(CHUT, "CHATHISTORYHOURS", 24),
-        ["min"] = 1,
-        ["max"] = 72,
-        ["step"] = 1,
-        ["func"] = function(value)
-            ChatUtils:SV(CHUT, "CHATHISTORYHOURS", value)
-            if ChatUtils.PruneChatHistory then ChatUtils:PruneChatHistory() end
-        end
-    })
-
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_USESMALLCHANNELNAMES",
-        ["search"] = "USESMALLCHANNELNAMES",
-        ["value"] = ChatUtils:GV(CHUT, "USESMALLCHANNELNAMES", true),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "USESMALLCHANNELNAMES", value) ChatUtils:RefreshChatHooks() end
-    })
+    cu_settings:AddDependency(raidWord, function() return ChatUtils:GV(CHUT, "AUTORAIDINVITE", false) end)
+    cu_settings:AddRequirement(raidWord, raidInvite)
 
     cu_settings:AddCategory({
-        ["label"] = "LID_CHARACTER",
-        ["key"] = "CHARACTER"
+        ["label"] = "LID_GENERAL",
+        ["key"] = "GENERAL",
+        ["level"] = 1,
+        ["navIcon"] = "Interface\\Icons\\Trade_Engineering",
+        ["navSection"] = "LID_NAV_ADDON"
     })
 
-    if UnitGroupRolesAssigned then
-        cu_settings:AddCheckbox({
-            ["label"] = "LID_SHOWROLEICON",
-            ["search"] = "SHOWROLEICON",
-            ["value"] = ChatUtils:GV(CHUT, "SHOWROLEICON", true),
-            ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWROLEICON", value) ChatUtils:RefreshChatHooks() end
-        })
-    end
-
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_SHOWCLASSICON",
-        ["search"] = "SHOWCLASSICON",
-        ["value"] = ChatUtils:GV(CHUT, "SHOWCLASSICON", false),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWCLASSICON", value) ChatUtils:RefreshChatHooks() end
+    cu_settings:AddAddonGeneralSettings({
+        ["getDB"] = function() return CHUT end,
+        ["mmBtnName"] = "ChatUtils",
+        ["mmBtnKey"] = "SHOWMINIMAPBUTTON",
+        ["mmBtnDefault"] = ShowMinimapButtonDefault(),
+        ["compKey"] = "ADDONCOMPARTMENT",
+        ["designAdded"] = "2026-12-28",
+        ["compAdded"] = "2026-12-28",
+        ["whatsNew"] = ChatUtils.WhatsNew,
+        ["whatsNewAdded"] = "2026-11-20"
     })
 
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_STRONGCLASSCOLORS",
-        ["search"] = "STRONGCLASSCOLORS",
-        ["value"] = ChatUtils:GV(CHUT, "STRONGCLASSCOLORS", false),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "STRONGCLASSCOLORS", value) ChatUtils:RefreshChatHooks() end
-    })
-
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_SHOWRACEICON",
-        ["search"] = "SHOWRACEICON",
-        ["value"] = ChatUtils:GV(CHUT, "SHOWRACEICON", false),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWRACEICON", value) ChatUtils:RefreshChatHooks() end
-    })
-
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_SHOWPLAYERLEVEL",
-        ["search"] = "SHOWPLAYERLEVEL",
-        ["value"] = ChatUtils:GV(CHUT, "SHOWPLAYERLEVEL", true),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWPLAYERLEVEL", value) ChatUtils:RefreshChatHooks() end
-    })
-
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_SHOWREALMNAME",
-        ["search"] = "SHOWREALMNAME",
-        ["value"] = ChatUtils:GV(CHUT, "SHOWREALMNAME", true),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWREALMNAME", value) ChatUtils:RefreshChatHooks() end
-    })
-
-    cu_settings:AddCategory({
-        ["label"] = "LID_ITEMMONEY",
-        ["key"] = "ITEMMONEY"
-    })
-
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_SHOWITEMICON",
-        ["search"] = "SHOWITEMICON",
-        ["value"] = ChatUtils:GV(CHUT, "SHOWITEMICON", true),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWITEMICON", value) end
-    })
-
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_SHOWGOLDICON",
-        ["search"] = "SHOWGOLDICON",
-        ["value"] = ChatUtils:GV(CHUT, "SHOWGOLDICON", true),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWGOLDICON", value) end
-    })
-
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_SHOWSILVERICON",
-        ["search"] = "SHOWSILVERICON",
-        ["value"] = ChatUtils:GV(CHUT, "SHOWSILVERICON", false),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWSILVERICON", value) end
-    })
-
-    cu_settings:AddCheckbox({
-        ["label"] = "LID_SHOWCOPPERICON",
-        ["search"] = "SHOWCOPPERICON",
-        ["value"] = ChatUtils:GV(CHUT, "SHOWCOPPERICON", false),
-        ["func"] = function(value) ChatUtils:SV(CHUT, "SHOWCOPPERICON", value) end
-    })
-
-    cu_settings:SetCategoryOrder({"GENERAL", "CHATWINDOW", "CHARACTER", "ITEMMONEY", "FILTER", "INVITE"})
+    cu_settings:UpdateDependencies()
     cu_settings:ResumeLayout()
 end
 
@@ -481,17 +596,28 @@ chutSetup:SetScript("OnEvent", function(self, event, ...)
         ChatUtils:AddSlash("chut", ChatUtils.ToggleSettings)
         ChatUtils:AddSlash("chatutils", ChatUtils.ToggleSettings)
         ChatUtils:SetAddonOutput()
+        ChatUtils:InitLanguage({
+            ["getDB"] = function() return CHUT end,
+            ["key"] = "LANGUAGE"
+        })
+        ChatUtils:InitAddonDesign({
+            ["getDB"] = function() return CHUT end,
+            ["key"] = "DESIGN",
+            ["default"] = "modern"
+        })
         ChatUtils:CreateMinimapButton({
             ["name"] = "ChatUtils",
             ["icon"] = ICON,
             ["dbtab"] = CHUT,
             ["dbkey"] = "SHOWMINIMAPBUTTON",
+            ["addoncompEnabled"] = ChatUtils:GV(CHUT, "ADDONCOMPARTMENT", true),
             ["vTT"] = {{format("|T%d:16:16:0:0|t ChatUtils", ICON), "v" .. ChatUtils:GetVersion()}, {ChatUtils:Trans("LID_LEFTCLICK"), ChatUtils:Trans("LID_OPENSETTINGS")}, {ChatUtils:Trans("LID_RIGHTCLICK"), ChatUtils:Trans("LID_OPENSETTINGS")}, {ChatUtils:Trans("LID_SHIFTRIGHTCLICK"), ChatUtils:Trans("LID_HIDEMINIMAPBUTTON")}},
             ["funcL"] = function() ChatUtils:ToggleSettings() end,
             ["funcR"] = function() ChatUtils:ToggleSettings() end,
             ["funcSR"] = function()
                 ChatUtils:SV(CHUT, "SHOWMINIMAPBUTTON", false)
                 ChatUtils:HideMMBtn("ChatUtils")
+                if cu_settings then cu_settings:SyncMMBtn("ChatUtils", false) end
                 ChatUtils:MSG("Minimap Button is now hidden.")
             end
         })
@@ -507,6 +633,8 @@ chutSetup:SetScript("OnEvent", function(self, event, ...)
 
         ChatUtils:InitSettings()
         ChatUtils:Init()
-        C_Timer.After(2, function() ChatUtils.WhatsNew:ShowIfNew() end)
+        C_Timer.After(2, function()
+            if not InCombatLockdown() and ChatUtils.WhatsNew then ChatUtils.WhatsNew:ShowIfNew() end
+        end)
     end
 end)
